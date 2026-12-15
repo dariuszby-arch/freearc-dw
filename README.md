@@ -1,6 +1,21 @@
 # FreeArc DW
 
-Natywny archiwizer dla MX Linux z interfejsem GTK3 i narzędziem CLI, rozwijany na bazie FreeArc-ex oraz FreeArc 0.67.
+Archiwizer dla Windows x64 i MX Linux z interfejsem GTK3 i narzędziem CLI, rozwijany na bazie FreeArc-ex oraz FreeArc 0.67.
+
+## Pobierz stabilną wersję
+
+| Windows x64 | MX Linux x86_64 |
+| :---: | :---: |
+| **DW8 Stable** | **DW1 Stable** |
+| [**⬇ Pobierz ZIP (37,86 MB)**](https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW8-windows/FreeArc-DW-Windows-join-fast30-DW8-x64.zip) | [**⬇ Pobierz AppImage (46,42 MB)**](https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-MX-join-fast30-DW1-x86_64.AppImage) |
+| [Opis wydania Windows](https://github.com/dariuszby-arch/freearc-dw/releases/tag/join-fast30-DW8-windows) | [Opis wydania MX Linux](https://github.com/dariuszby-arch/freearc-dw/releases/tag/join-fast30-DW1) |
+
+**Windows:** wypakuj cały ZIP i uruchom `FreeArc-DW.exe`.
+
+**MX Linux:** nadaj AppImage uprawnienia wykonywania i uruchom plik.
+
+[Wszystkie wydania](https://github.com/dariuszby-arch/freearc-dw/releases)
+
 
 ## Status publikacji
 
