@@ -1,0 +1,49 @@
+name: FreeArc DW2 Windows UCRT64
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/windows-dw2.yml'
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: unzip curl
+      - name: Fetch DW1 source
+        shell: msys2 {0}
+        run: |
+          set -e
+          curl -fL --retry 3 https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-join-fast30-DW1-zrodla.zip -o source.zip
+          unzip -q source.zip
+      - name: Build DW2
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd FreeArc-DW-join-fast30-DW1
+          export PATH=/ucrt64/bin:/usr/bin:$PATH
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,gtkmm3,openssl,7zip,shared-mime-info} python
+          export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$(cygpath -m /ucrt64)/lib/pkgconfig;$(cygpath -m /ucrt64)/share/pkgconfig"
+          cmake -S zrodla -B build-windows-dw2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          cmake --build build-windows-dw2 --parallel 4
+          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw2 /ucrt64 FreeArc-DW-Windows-join-fast30-DW2-x64
+      - name: Windows loader smoke test
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW2-x64'
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
+          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeArc-DW-Windows-join-fast30-DW2-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW2-x64/
+          if-no-files-found: error
