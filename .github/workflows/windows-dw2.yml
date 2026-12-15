@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - '.github/workflows/windows-dw2.yml'
+permissions:
+  contents: write
+  actions: read
 jobs:
   build:
     runs-on: windows-latest
@@ -189,3 +192,19 @@ jobs:
           name: FreeArc-DW-Windows-join-fast30-DW8-x64
           path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW8-x64/
           if-no-files-found: error
+
+  publish-verified-windows:
+    if: github.ref == 'refs/heads/fix/dw2-windows-ucrt64'
+    runs-on: ubuntu-latest
+    needs: build
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download exact user-tested DW8 artifact
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/artifacts/16921278159/zip > FreeArc-DW-Windows-join-fast30-DW8-x64.zip
+          echo 'f09cf038bc719abb3096eb91a5bcd2057b73bd485e7caafdeddc8b20659fb260  FreeArc-DW-Windows-join-fast30-DW8-x64.zip' | sha256sum -c -
+          sha256sum FreeArc-DW-Windows-join-fast30-DW8-x64.zip > SHA256SUMS_DW8.txt
+          gh release create join-fast30-DW8-windows FreeArc-DW-Windows-join-fast30-DW8-x64.zip SHA256SUMS_DW8.txt --target 22f507074be163d6685bd1e6ae479d190ab6df8a --title 'FreeArc DW8 Windows x64' --notes 'Wersja Windows potwierdzona przez użytkownika 15.12.2026. Poprawki GTK, współdzielenia plików tymczasowych i przywracania dat katalogów. Testy listy źródeł, SHA-256, aktualizacji, szyfrowania, metadanych i uruchamiania GUI zaliczone. Wypakuj cały ZIP i uruchom FreeArc-DW.exe. MX Linux pozostaje bez zmian. Kod bazowy: wydanie join-fast30-DW1; poprawki i procedura budowania: workflow windows-dw2.yml w oznaczonym commicie.'
