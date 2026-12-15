@@ -1,4 +1,4 @@
-name: FreeArc DW4 Windows UCRT64
+name: FreeArc DW5 Windows UCRT64
 on:
   workflow_dispatch:
   push:
@@ -20,7 +20,7 @@ jobs:
           set -e
           curl -fL --retry 3 https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-join-fast30-DW1-zrodla.zip -o source.zip
           unzip -q source.zip
-      - name: Build DW4
+      - name: Build DW5
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -32,6 +32,8 @@ jobs:
           python -c "from pathlib import Path; p=Path('zrodla/src/codecs/Common.cpp'); b=p.read_bytes(); old=b'#if !defined(__GNUC__) || __GNUC__>=4'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'#if 0',1))"
           # Windows staging files are reopened by write_archive and verification.
           python -c "from pathlib import Path; p=Path('zrodla/src/core/src/temp_file.cpp'); b=p.read_bytes(); old=b'GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,CREATE_NEW',1))"
+          # Mapped verification must share write access with the live staging handle.
+          python -c "from pathlib import Path; p=Path('zrodla/src/core/src/mapped_file.cpp'); b=p.read_bytes(); old=b'GENERIC_READ, FILE_SHARE_READ, nullptr,'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nullptr,',1))"
           cat > zrodla/src/gui/windows_runtime.hpp <<'EOF'
           #pragma once
           #ifdef _WIN32
@@ -82,18 +84,18 @@ jobs:
           }
           #endif
           EOF
-          cmake -S zrodla -B build-windows-dw4 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          cmake -S zrodla -B build-windows-dw5 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
           # Build the original source-list regression test against the same core.
           printf '\nadd_executable(dw_source_list_test tests/unit/source_list_test.cpp)\ntarget_link_libraries(dw_source_list_test PRIVATE fa::core)\n' >> zrodla/CMakeLists.txt
-          cmake --build build-windows-dw4 --parallel 4
+          cmake --build build-windows-dw5 --parallel 4
           export FREEARC_DATA_DIR="$(cygpath -m "$PWD/zrodla/data")"
-          find build-windows-dw4 -name dw_source_list_test.exe -print
-          ./build-windows-dw4/dw_source_list_test.exe
-          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw4 /ucrt64 FreeArc-DW-Windows-join-fast30-DW4-x64
+          find build-windows-dw5 -name dw_source_list_test.exe -print
+          ./build-windows-dw5/dw_source_list_test.exe
+          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw5 /ucrt64 FreeArc-DW-Windows-join-fast30-DW5-x64
       - name: Generate portable loader template
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW4-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW5-x64'
           $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
           Push-Location $dir
           try {
@@ -126,7 +128,7 @@ jobs:
       - name: Windows relocated GUI test
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW4-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW5-x64'
           $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
           Copy-Item $dir $testDir -Recurse
           $env:PATH = "$testDir;$env:SystemRoot\System32;$env:SystemRoot"
@@ -157,6 +159,6 @@ jobs:
           } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeArc-DW-Windows-join-fast30-DW4-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW4-x64/
+          name: FreeArc-DW-Windows-join-fast30-DW5-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW5-x64/
           if-no-files-found: error
