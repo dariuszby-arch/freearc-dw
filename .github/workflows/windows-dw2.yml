@@ -1,4 +1,4 @@
-name: FreeArc DW2 Windows UCRT64
+name: FreeArc DW3 Windows UCRT64
 on:
   workflow_dispatch:
   push:
@@ -20,7 +20,7 @@ jobs:
           set -e
           curl -fL --retry 3 https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-join-fast30-DW1-zrodla.zip -o source.zip
           unzip -q source.zip
-      - name: Build DW2
+      - name: Build DW3
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -30,13 +30,94 @@ jobs:
           export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$(cygpath -m /ucrt64)/lib/pkgconfig;$(cygpath -m /ucrt64)/share/pkgconfig"
           # Use FreeArc's existing COM compatibility declarations for this build.
           python -c "from pathlib import Path; p=Path('zrodla/src/codecs/Common.cpp'); b=p.read_bytes(); old=b'#if !defined(__GNUC__) || __GNUC__>=4'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'#if 0',1))"
-          cmake -S zrodla -B build-windows-dw2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
-          cmake --build build-windows-dw2 --parallel 4
-          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw2 /ucrt64 FreeArc-DW-Windows-join-fast30-DW2-x64
-      - name: Windows loader smoke test
+          cat > zrodla/src/gui/windows_runtime.hpp <<'EOF'
+          #pragma once
+          #ifdef _WIN32
+          #include <windows.h>
+          #include <io.h>
+          #include <glib.h>
+          #include <filesystem>
+          #include <vector>
+          #include <string>
+          namespace mx {
+          inline bool prepare_windows_runtime(){
+              std::wstring module(32768,L'\0'); DWORD n=GetModuleFileNameW(nullptr,module.data(),module.size());
+              if(!n||n>=module.size()) return false;
+              module.resize(n);
+              auto root=std::filesystem::path(module).parent_path();
+              auto utf8=[](const std::filesystem::path& p){return p.u8string();};
+              g_setenv("GSETTINGS_SCHEMA_DIR",utf8(root/"share/glib-2.0/schemas").c_str(),TRUE);
+              g_setenv("FREEARC_DATA_DIR",utf8(root/"data").c_str(),TRUE);
+              g_setenv("XDG_DATA_DIRS",utf8(root/"share").c_str(),TRUE);
+              g_setenv("GDK_PIXBUF_MODULEDIR",utf8(root).c_str(),TRUE);
+              auto cache=root/"loaders.cache";
+              gchar* raw=nullptr; gsize len=0; GError* error=nullptr;
+              if(!g_file_get_contents(utf8(cache).c_str(),&raw,&len,&error)){
+                  if(error)g_error_free(error); return false;
+              }
+              std::string contents(raw,len);g_free(raw);
+              // Cache template contains module basenames; expand to escaped absolute paths.
+              std::string result; size_t pos=0;
+              while(pos<contents.size()){
+                  auto end=contents.find('\n',pos);if(end==std::string::npos)end=contents.size();
+                  auto line=contents.substr(pos,end-pos);
+                  if(!line.empty()&&line.back()=='\r')line.pop_back();
+                  if(line.size()>2&&line.front()=='"'&&line.back()=='"'&&line.find(".dll")!=std::string::npos){
+                      auto name=line.substr(1,line.size()-2);
+                      auto full=utf8(root/std::filesystem::u8path(name));
+                      std::string escaped; for(char c:full){if(c=='\\'||c=='"')escaped+='\\';escaped+=c;}
+                      line=std::string("\"")+escaped+"\"";
+                  }
+                  result+=line+"\n";pos=end+1;
+              }
+              gchar* temp=nullptr; int fd=g_file_open_tmp("freearc-loaders-XXXXXX",&temp,&error);
+              if(fd<0){if(error)g_error_free(error);return false;}
+              _close(fd);
+              bool ok=g_file_set_contents(temp,result.data(),result.size(),&error);
+              if(ok)g_setenv("GDK_PIXBUF_MODULE_FILE",temp,TRUE);
+              if(error)g_error_free(error);g_free(temp);return ok;
+          }
+          }
+          #endif
+          EOF
+          cmake -S zrodla -B build-windows-dw3 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          cmake --build build-windows-dw3 --parallel 4
+          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw3 /ucrt64 FreeArc-DW-Windows-join-fast30-DW3-x64
+      - name: Generate portable loader template
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW2-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          Push-Location $dir
+          try {
+            $modules = @(Get-ChildItem -File '*pixbufloader*.dll' | ForEach-Object { $_.FullName })
+            if (!$modules.Count) { throw 'No pixbuf modules packaged' }
+            $output = & .\gdk-pixbuf-query-loaders.exe @modules
+            if ($LASTEXITCODE -ne 0) { throw 'Loader query failed' }
+            $lines = @($output | ForEach-Object { if ($_ -match '^".*\.dll"
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
+          Copy-Item $dir $testDir -Recurse
+          $dir = $testDir
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
+          if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -notlike '*menedżer archiwów*') { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeArc-DW-Windows-join-fast30-DW3-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
+          if-no-files-found: error
+) { '"' + (($_ -replace '^.*[\\/]', '') -replace '"
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
           $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
           $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
           Start-Sleep -Seconds 10
@@ -46,6 +127,42 @@ jobs:
           Stop-Process -Id $p.Id -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeArc-DW-Windows-join-fast30-DW2-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW2-x64/
+          name: FreeArc-DW-Windows-join-fast30-DW3-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
+          if-no-files-found: error
+, '') + '"' } else { $_ } })
+            if (-not ($lines -match '^"[^"\\/]+\.dll"
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
+          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeArc-DW-Windows-join-fast30-DW3-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
+          if-no-files-found: error
+)) { throw 'No loader records' }
+            $lines | Set-Content -Encoding utf8NoBOM loaders.cache
+          } finally { Pop-Location }
+      - name: Windows loader smoke test
+        shell: pwsh
+        run: |
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
+          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 10
+          $p.Refresh()
+          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
+          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeArc-DW-Windows-join-fast30-DW3-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
           if-no-files-found: error
