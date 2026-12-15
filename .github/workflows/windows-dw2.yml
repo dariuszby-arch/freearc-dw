@@ -28,7 +28,10 @@ jobs:
           export PATH=/ucrt64/bin:/usr/bin:$PATH
           pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,gtkmm3,openssl,7zip,shared-mime-info} python
           export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$(cygpath -m /ucrt64)/lib/pkgconfig;$(cygpath -m /ucrt64)/share/pkgconfig"
-          cmake -S zrodla -B build-windows-dw2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          # Modern MinGW headers gate taskbar COM interfaces on NTDDI_VERSION.
+          # Include the SDK header explicitly after Windows declarations.
+          python -c "from pathlib import Path; p=Path('zrodla/src/codecs/Common.cpp'); b=p.read_bytes(); old=b'#include <ShObjIdl.h>'; assert old in b; p.write_bytes(b.replace(old,b'#include <shobjidl.h>',1))"
+          cmake -S zrodla -B build-windows-dw2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-DNTDDI_VERSION=0x06010000 -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
           cmake --build build-windows-dw2 --parallel 4
           /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw2 /ucrt64 FreeArc-DW-Windows-join-fast30-DW2-x64
       - name: Windows loader smoke test
