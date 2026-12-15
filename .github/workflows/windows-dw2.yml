@@ -1,4 +1,4 @@
-name: FreeArc DW7 Windows UCRT64
+name: FreeArc DW8 Windows UCRT64
 on:
   workflow_dispatch:
   push:
@@ -20,7 +20,7 @@ jobs:
           set -e
           curl -fL --retry 3 https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-join-fast30-DW1-zrodla.zip -o source.zip
           unzip -q source.zip
-      - name: Build DW7
+      - name: Build DW8
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -34,44 +34,32 @@ jobs:
           python -c "from pathlib import Path; p=Path('zrodla/src/core/src/temp_file.cpp'); b=p.read_bytes(); old=b'GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,CREATE_NEW',1))"
           # Mapped verification must share write access with the live staging handle.
           python -c "from pathlib import Path; p=Path('zrodla/src/core/src/mapped_file.cpp'); b=p.read_bytes(); old=b'GENERIC_READ, FILE_SHARE_READ, nullptr,'; assert b.count(old)==1; p.write_bytes(b.replace(old,b'GENERIC_READ, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE, nullptr,',1))"
-          # Windows directory timestamps: use native filesystem API instead of CRT utime.
+          # Exact restore_mtime implementation confirmed in DW8 logs.
           python - <<'PY'
           from pathlib import Path
-          import re
-          hits=[]
-          for p in Path('zrodla/src').rglob('*.cpp'):
-              s=p.read_bytes().decode('latin-1')
-              if 'cannot restore modification time' in s:
-                  hits.append(p)
-                  print(p)
-                  for m in re.finditer('cannot restore modification time',s):
-                      print(s[max(0,m.start()-2200):m.end()+300])
-          assert hits, 'Timestamp implementation not found'
-          # CRT _wutime cannot open directories. Replace calls with a native wrapper,
-          # preserving the original return convention and timestamps.
-          changed=0
-          for p in hits:
-              s=p.read_bytes().decode('latin-1')
-              if not re.search(r'\b_wutime(?:64)?\s*\(',s):
-                  continue
-              s,n=re.subn(r'\b_wutime(?:64)?\s*\(', 'dw_windows_utime(',s)
-              prefix=r'''
-          #ifdef _WIN32
-          #include <windows.h>
-          #include <cerrno>
-          template<class T> static int dw_windows_utime(const wchar_t* path, const T* times) {
-              HANDLE h=CreateFileW(path,FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
-              if(h==INVALID_HANDLE_VALUE){errno=EACCES;return -1;}
-              auto convert=[](auto t){ ULARGE_INTEGER u; u.QuadPart=(static_cast<LONGLONG>(t)+11644473600LL)*10000000LL; return FILETIME{u.LowPart,u.HighPart}; };
-              FILETIME a=convert(times->actime),m=convert(times->modtime);
-              BOOL ok=SetFileTime(h,nullptr,&a,&m); CloseHandle(h);
-              if(!ok){errno=EACCES;return -1;} return 0;
-          }
-          #endif
-          '''
-              p.write_bytes((prefix+s).encode('latin-1'))
-              changed+=n
-          assert changed, 'No matching wide CRT timestamp call; inspect printed implementation'
+          p=Path('zrodla/src/core/src/ops.cpp')
+          b=p.read_bytes()
+          old=b'    std::filesystem::last_write_time(target, file_time, ec);'
+          assert b.count(old)==1
+          new=b'''#ifdef _WIN32
+              HANDLE h=CreateFileW(target.c_str(), FILE_WRITE_ATTRIBUTES,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+              if(h==INVALID_HANDLE_VALUE) {
+                  ec=std::error_code(static_cast<int>(GetLastError()),std::system_category());
+              } else {
+                  ULARGE_INTEGER ticks;
+                  ticks.QuadPart=static_cast<ULONGLONG>((static_cast<long long>(seconds)+11644473600LL)*10000000LL);
+                  FILETIME ft{ticks.LowPart,ticks.HighPart};
+                  if(!SetFileTime(h,nullptr,nullptr,&ft))
+                      ec=std::error_code(static_cast<int>(GetLastError()),std::system_category());
+                  CloseHandle(h);
+              }
+          #else
+              std::filesystem::last_write_time(target, file_time, ec);
+          #endif'''
+          prefix=b'#ifdef _WIN32\n#ifndef NOMINMAX\n#define NOMINMAX\n#endif\n#include <windows.h>\n#endif\n'
+          p.write_bytes(prefix+b.replace(old,new,1))
           PY
           cat > zrodla/src/gui/windows_runtime.hpp <<'EOF'
           #pragma once
@@ -123,18 +111,18 @@ jobs:
           }
           #endif
           EOF
-          cmake -S zrodla -B build-windows-dw7 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          cmake -S zrodla -B build-windows-dw8 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
           # Build the original source-list regression test against the same core.
           printf '\nadd_executable(dw_source_list_test tests/unit/source_list_test.cpp)\ntarget_link_libraries(dw_source_list_test PRIVATE fa::core)\n' >> zrodla/CMakeLists.txt
-          cmake --build build-windows-dw7 --parallel 4
+          cmake --build build-windows-dw8 --parallel 4
           export FREEARC_DATA_DIR="$(cygpath -m "$PWD/zrodla/data")"
-          find build-windows-dw7 -name dw_source_list_test.exe -print
-          ./build-windows-dw7/dw_source_list_test.exe
-          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw7 /ucrt64 FreeArc-DW-Windows-join-fast30-DW7-x64
+          find build-windows-dw8 -name dw_source_list_test.exe -print
+          ./build-windows-dw8/dw_source_list_test.exe
+          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw8 /ucrt64 FreeArc-DW-Windows-join-fast30-DW8-x64
       - name: Generate portable loader template
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW8-x64'
           $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
           Push-Location $dir
           try {
@@ -167,7 +155,7 @@ jobs:
       - name: Windows relocated GUI test
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW8-x64'
           $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
           Copy-Item $dir $testDir -Recurse
           $env:PATH = "$testDir;$env:SystemRoot\System32;$env:SystemRoot"
@@ -198,6 +186,6 @@ jobs:
           } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeArc-DW-Windows-join-fast30-DW7-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64/
+          name: FreeArc-DW-Windows-join-fast30-DW8-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW8-x64/
           if-no-files-found: error
