@@ -92,11 +92,29 @@ jobs:
           try {
             $modules = @(Get-ChildItem -File '*pixbufloader*.dll' | ForEach-Object { $_.FullName })
             if (!$modules.Count) { throw 'No pixbuf modules packaged' }
-            $output = & .\gdk-pixbuf-query-loaders.exe @modules
-            if ($LASTEXITCODE -ne 0) { throw 'Loader query failed' }
-            $lines = @($output | ForEach-Object { if ($_ -match '^".*\.dll"$') { '"' + (($_ -replace '^.*[\\/]', '') -replace '"$', '') + '"' } else { $_ } })
-            if (-not ($lines -match '^"[^"\\/]+\.dll"$')) { throw 'No loader records' }
-            $lines | Set-Content -Encoding utf8NoBOM loaders.cache
+            # Query each module separately, using a console subprocess and explicit stdout.
+            $records = @()
+            foreach ($module in $modules) {
+              $stdout = Join-Path $env:RUNNER_TEMP 'pixbuf-stdout.txt'
+              $stderr = Join-Path $env:RUNNER_TEMP 'pixbuf-stderr.txt'
+              $q = Start-Process -FilePath "$dir\gdk-pixbuf-query-loaders.exe" -ArgumentList ('"' + $module + '"') -WorkingDirectory $dir -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+              $raw = @(Get-Content -Encoding utf8 $stdout)
+              Write-Host "Module: $module exit=$($q.ExitCode)"
+              $raw | Write-Host
+              Get-Content $stderr | Write-Host
+              if ($q.ExitCode -ne 0) { throw "Loader query failed: $module" }
+              $found = $false
+              foreach ($line in $raw) {
+                if ($line.Trim() -match '^".*\.dll"$') {
+                  $records += '"' + [IO.Path]::GetFileName($module) + '"'
+                  $found = $true
+                } elseif ($line -notmatch '^#') { $records += $line }
+              }
+              if (!$found) { throw "Missing loader record for $module" }
+              $records += ''
+            }
+            $records | Set-Content -Encoding utf8NoBOM loaders.cache
+            Get-Content loaders.cache | Write-Host
           } finally { Pop-Location }
       - name: Windows relocated GUI test
         shell: pwsh
