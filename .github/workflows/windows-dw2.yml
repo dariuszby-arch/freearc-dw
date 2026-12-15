@@ -1,4 +1,4 @@
-name: FreeArc DW6 Windows UCRT64
+name: FreeArc DW7 Windows UCRT64
 on:
   workflow_dispatch:
   push:
@@ -20,7 +20,7 @@ jobs:
           set -e
           curl -fL --retry 3 https://github.com/dariuszby-arch/freearc-dw/releases/download/join-fast30-DW1/FreeArc-DW-join-fast30-DW1-zrodla.zip -o source.zip
           unzip -q source.zip
-      - name: Build DW6
+      - name: Build DW7
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -40,7 +40,7 @@ jobs:
           import re
           hits=[]
           for p in Path('zrodla/src').rglob('*.cpp'):
-              s=p.read_text(encoding='utf-8')
+              s=p.read_bytes().decode('latin-1')
               if 'cannot restore modification time' in s:
                   hits.append(p)
                   print(p)
@@ -51,7 +51,7 @@ jobs:
           # preserving the original return convention and timestamps.
           changed=0
           for p in hits:
-              s=p.read_text(encoding='utf-8')
+              s=p.read_bytes().decode('latin-1')
               if not re.search(r'\b_wutime(?:64)?\s*\(',s):
                   continue
               s,n=re.subn(r'\b_wutime(?:64)?\s*\(', 'dw_windows_utime(',s)
@@ -69,7 +69,7 @@ jobs:
           }
           #endif
           '''
-              p.write_text(prefix+s,encoding='utf-8')
+              p.write_bytes((prefix+s).encode('latin-1'))
               changed+=n
           assert changed, 'No matching wide CRT timestamp call; inspect printed implementation'
           PY
@@ -123,18 +123,18 @@ jobs:
           }
           #endif
           EOF
-          cmake -S zrodla -B build-windows-dw6 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
+          cmake -S zrodla -B build-windows-dw7 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFA_BUILD_GUI=ON -DFA_BUILD_CLI=ON -DFA_BUILD_TESTS=OFF -DCMAKE_C_COMPILER="$(cygpath -m /ucrt64/bin/gcc.exe)" -DCMAKE_CXX_COMPILER="$(cygpath -m /ucrt64/bin/g++.exe)" -DCMAKE_PREFIX_PATH="$(cygpath -m /ucrt64)"
           # Build the original source-list regression test against the same core.
           printf '\nadd_executable(dw_source_list_test tests/unit/source_list_test.cpp)\ntarget_link_libraries(dw_source_list_test PRIVATE fa::core)\n' >> zrodla/CMakeLists.txt
-          cmake --build build-windows-dw6 --parallel 4
+          cmake --build build-windows-dw7 --parallel 4
           export FREEARC_DATA_DIR="$(cygpath -m "$PWD/zrodla/data")"
-          find build-windows-dw6 -name dw_source_list_test.exe -print
-          ./build-windows-dw6/dw_source_list_test.exe
-          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw6 /ucrt64 FreeArc-DW-Windows-join-fast30-DW6-x64
+          find build-windows-dw7 -name dw_source_list_test.exe -print
+          ./build-windows-dw7/dw_source_list_test.exe
+          /usr/bin/python narzedzia/pakuj_windows.py build-windows-dw7 /ucrt64 FreeArc-DW-Windows-join-fast30-DW7-x64
       - name: Generate portable loader template
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW6-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64'
           $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
           Push-Location $dir
           try {
@@ -167,7 +167,7 @@ jobs:
       - name: Windows relocated GUI test
         shell: pwsh
         run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW6-x64'
+          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64'
           $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
           Copy-Item $dir $testDir -Recurse
           $env:PATH = "$testDir;$env:SystemRoot\System32;$env:SystemRoot"
@@ -198,6 +198,6 @@ jobs:
           } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeArc-DW-Windows-join-fast30-DW6-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW6-x64/
+          name: FreeArc-DW-Windows-join-fast30-DW7-x64
+          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW7-x64/
           if-no-files-found: error
