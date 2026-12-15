@@ -94,73 +94,42 @@ jobs:
             if (!$modules.Count) { throw 'No pixbuf modules packaged' }
             $output = & .\gdk-pixbuf-query-loaders.exe @modules
             if ($LASTEXITCODE -ne 0) { throw 'Loader query failed' }
-            $lines = @($output | ForEach-Object { if ($_ -match '^".*\.dll"
-        shell: pwsh
-        run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
-          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
-          $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
-          Copy-Item $dir $testDir -Recurse
-          $dir = $testDir
-          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
-          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
-          Start-Sleep -Seconds 10
-          $p.Refresh()
-          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
-          if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -notlike '*menedżer archiwów*') { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
-          Stop-Process -Id $p.Id -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FreeArc-DW-Windows-join-fast30-DW3-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
-          if-no-files-found: error
-) { '"' + (($_ -replace '^.*[\\/]', '') -replace '"
-        shell: pwsh
-        run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
-          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
-          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
-          Start-Sleep -Seconds 10
-          $p.Refresh()
-          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
-          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
-          Stop-Process -Id $p.Id -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FreeArc-DW-Windows-join-fast30-DW3-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
-          if-no-files-found: error
-, '') + '"' } else { $_ } })
-            if (-not ($lines -match '^"[^"\\/]+\.dll"
-        shell: pwsh
-        run: |
-          $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
-          $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
-          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
-          Start-Sleep -Seconds 10
-          $p.Refresh()
-          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
-          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
-          Stop-Process -Id $p.Id -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FreeArc-DW-Windows-join-fast30-DW3-x64
-          path: FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64/
-          if-no-files-found: error
-)) { throw 'No loader records' }
+            $lines = @($output | ForEach-Object { if ($_ -match '^".*\.dll"$') { '"' + (($_ -replace '^.*[\\/]', '') -replace '"$', '') + '"' } else { $_ } })
+            if (-not ($lines -match '^"[^"\\/]+\.dll"$')) { throw 'No loader records' }
             $lines | Set-Content -Encoding utf8NoBOM loaders.cache
           } finally { Pop-Location }
-      - name: Windows loader smoke test
+      - name: Windows relocated GUI test
         shell: pwsh
         run: |
           $dir = Resolve-Path 'FreeArc-DW-join-fast30-DW1/FreeArc-DW-Windows-join-fast30-DW3-x64'
+          $testDir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
+          Copy-Item $dir $testDir -Recurse
+          $env:PATH = "$testDir;$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$testDir\FreeArc-DW.exe" -WorkingDirectory $env:TEMP -PassThru
+          try {
+            Start-Sleep -Seconds 10
+            $p.Refresh()
+            if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
+            if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -notlike 'FreeArc MX*') { throw "Unexpected window: $($p.MainWindowTitle)" }
+          } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id -Force } }
+      - name: Archive round trip
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'FreeArc test zażółć'
           $env:PATH = "$dir;$env:SystemRoot\System32;$env:SystemRoot"
-          $p = Start-Process -FilePath "$dir\FreeArc-DW.exe" -WorkingDirectory $dir -PassThru
-          Start-Sleep -Seconds 10
-          $p.Refresh()
-          if ($p.HasExited) { throw "GUI exited: $($p.ExitCode)" }
-          if ($p.MainWindowHandle -eq 0) { Stop-Process -Id $p.Id -Force; throw "No GUI window" }
-          Stop-Process -Id $p.Id -Force
+          $work = Join-Path $env:RUNNER_TEMP 'arc-roundtrip'
+          New-Item -ItemType Directory $work | Out-Null
+          Push-Location $work
+          try {
+            Set-Content -Encoding utf8NoBOM sample.txt 'FreeArc round trip test'
+            $hash = (Get-FileHash sample.txt).Hash
+            & "$dir\arc-ex.exe" a sample.arc sample.txt
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path sample.arc)) { throw 'Archive creation failed' }
+            Remove-Item sample.txt
+            & "$dir\arc-ex.exe" x sample.arc
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path sample.txt)) { throw 'Extraction failed' }
+            if ((Get-FileHash sample.txt).Hash -ne $hash) { throw 'Round trip hash mismatch' }
+          } finally { Pop-Location }
       - uses: actions/upload-artifact@v4
         with:
           name: FreeArc-DW-Windows-join-fast30-DW3-x64
