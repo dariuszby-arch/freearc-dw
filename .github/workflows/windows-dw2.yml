@@ -45,7 +45,7 @@ jobs:
               if(!n||n>=module.size()) return false;
               module.resize(n);
               auto root=std::filesystem::path(module).parent_path();
-              auto utf8=[](const std::filesystem::path& p){return p.u8string();};
+              auto utf8=[](const std::filesystem::path& p)->std::string { const auto s=p.u8string(); return std::string(reinterpret_cast<const char*>(s.data()),s.size()); };
               g_setenv("GSETTINGS_SCHEMA_DIR",utf8(root/"share/glib-2.0/schemas").c_str(),TRUE);
               g_setenv("FREEARC_DATA_DIR",utf8(root/"data").c_str(),TRUE);
               g_setenv("XDG_DATA_DIRS",utf8(root/"share").c_str(),TRUE);
